@@ -171,7 +171,7 @@ function createClonedVideoElement(srcUrl, initialSeekTime) {
   return vid;
 }
 
-// ====== 軟同步機制（播放中容差放寬至 0.35s 避免手機硬體解碼卡頓） ======
+// ====== 軟同步機制（實作 Native Free-Run，徹底放開硬體解碼權） ======
 function syncVideoElements(immediate = false) {
   if (getActiveTrim()) return;
   ensureMainClipsTimelineStarts();
@@ -186,8 +186,14 @@ function syncVideoElements(immediate = false) {
       const cStart = c.start || 0;
       if (state.currentTime >= cStart && state.currentTime < cStart + c.duration) {
         const targetT = Math.max(0.01, (c.trimStart || 0) + (state.currentTime - cStart) * c.speed);
-        if (immediate) requestVideoSeek(c.mediaEl, targetT);
-        else if (Math.abs(c.mediaEl.currentTime - targetT) > syncTolerance) c.mediaEl.currentTime = targetT;
+        
+        // 【優化點】：播放中 (isPlaying === true) 絕對不寫入 currentTime 避免打斷硬體管線
+        if (immediate) {
+          requestVideoSeek(c.mediaEl, targetT);
+        } else if (!state.isPlaying && Math.abs(c.mediaEl.currentTime - targetT) > syncTolerance) {
+          c.mediaEl.currentTime = targetT;
+        }
+
         if (state.isPlaying && c.mediaEl.paused && !c.mediaEl.ended) c.mediaEl.play().catch(() => {});
       } else {
         if (!c.mediaEl.paused) c.mediaEl.pause();
@@ -205,8 +211,10 @@ function syncVideoElements(immediate = false) {
         const pStart = pClip.start || 0;
         if (state.currentTime >= pStart && state.currentTime < pStart + pClip.duration) {
           const targetT = Math.max(0.01, (pClip.trimStart || 0) + (state.currentTime - pStart) * pClip.speed);
+          
           if (immediate) requestVideoSeek(pClip.mediaEl, targetT);
-          else if (Math.abs(pClip.mediaEl.currentTime - targetT) > syncTolerance) pClip.mediaEl.currentTime = targetT;
+          else if (!state.isPlaying && Math.abs(pClip.mediaEl.currentTime - targetT) > syncTolerance) pClip.mediaEl.currentTime = targetT;
+          
           if (state.isPlaying && pClip.mediaEl.paused && !pClip.mediaEl.ended) pClip.mediaEl.play().catch(() => {});
         } else {
           if (!pClip.mediaEl.paused) pClip.mediaEl.pause();
@@ -224,7 +232,8 @@ function syncVideoElements(immediate = false) {
     const aStart = aClip.start || 0;
     if (state.currentTime >= aStart && state.currentTime < aStart + aClip.duration) {
       const targetT = Math.max(0.01, (aClip.trimStart || 0) + (state.currentTime - aStart));
-      if (Math.abs(aClip.mediaEl.currentTime - targetT) > audTolerance) {
+      
+      if (!state.isPlaying && Math.abs(aClip.mediaEl.currentTime - targetT) > audTolerance) {
         aClip.mediaEl.currentTime = Math.min(aClip.mediaEl.duration || 999, targetT);
       }
       if (state.isPlaying && aClip.mediaEl.paused) aClip.mediaEl.play().catch(() => {});
@@ -917,12 +926,32 @@ document.getElementById('fontFileInput').onchange = async (e) => {
 // ====== 播放控制迴圈 ======
 let lastTs = 0, exportSegmentStopTime = null, exportProgressHook = null;
 
+// ====== 播放控制迴圈 ======
 function tick(ts) {
   if (!state.isPlaying || state.isExporting) return;
   if (!lastTs) lastTs = ts;
   const dt = (ts - lastTs) / 1000;
   lastTs = ts;
-  state.currentTime = roundSec(state.currentTime + dt);
+
+  // 【優化點】：反轉追蹤邏輯，讓 UI 追著主軌道正在播放的影片 currentTime 跑
+  let syncedFromVideo = false;
+  for (const c of state.clips) {
+    const cStart = c.start || 0;
+    if (state.currentTime >= cStart && state.currentTime < cStart + c.duration && c.mediaEl?.tagName === 'VIDEO') {
+      if (!c.mediaEl.paused) {
+        const realLocal = (c.mediaEl.currentTime - (c.trimStart || 0)) / (c.speed || 1.0);
+        state.currentTime = roundSec(cStart + realLocal);
+        syncedFromVideo = true;
+      }
+      break;
+    }
+  }
+
+  // 若沒遇到影片（例如空檔或純音樂），才依靠 requestAnimationFrame 的 dt 補償
+  if (!syncedFromVideo) {
+    state.currentTime = roundSec(state.currentTime + dt);
+  }
+
   const targetStop = exportSegmentStopTime !== null ? exportSegmentStopTime : getTotalDuration();
   if (exportProgressHook) exportProgressHook(state.currentTime);
   if (state.currentTime >= targetStop) {
