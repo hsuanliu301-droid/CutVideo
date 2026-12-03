@@ -659,7 +659,7 @@ export function renderAtmosphereEffects(targetCtx, W, H, t) {
     }
     targetCtx.restore();
   }
-}
+
 
 export function computeSubtitleAnimState(sub, localT) {
   const anim = sub.anim || 'none';
