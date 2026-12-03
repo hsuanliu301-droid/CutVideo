@@ -406,37 +406,36 @@ export function renderAtmosphereEffects(targetCtx, W, H, t) {
     spotBlurCtx.fillRect(0, 0, W, H);
     spotBlurCtx.restore();
 
-    // [Pass 2] 柔邊挖空（加入高斯羽化消除光束幾何硬邊，透出真實高清主體）
+    // [Pass 2] 柔邊挖空（移除 filter blur 防止模糊滲入中心，改用漸層色標控制過渡）
     spotBlurCtx.save();
     spotBlurCtx.globalCompositeOperation = 'destination-out';
-    spotBlurCtx.filter = `blur(${(isFastPlay ? featherPx * 0.7 : featherPx).toFixed(1)}px)`;
 
-    // 光束通道挖空（內縮輪廓配合 blur 產生自然半影區）
+    // 光束通道挖空
     const beamGrad = spotBlurCtx.createLinearGradient(beamTopX, -H * 0.08, fxPx, fyPx + spreadHalfW * 0.4);
-    beamGrad.addColorStop(0, 'rgba(0,0,0,0.92)');
-    beamGrad.addColorStop(0.65, 'rgba(0,0,0,0.78)');
+    beamGrad.addColorStop(0, 'rgba(0,0,0,0.95)');
+    beamGrad.addColorStop(0.65, 'rgba(0,0,0,0.82)');
     beamGrad.addColorStop(1, 'rgba(0,0,0,0)');
     spotBlurCtx.fillStyle = beamGrad;
     spotBlurCtx.beginPath();
-    spotBlurCtx.moveTo(beamTopX - spreadHalfW * 0.08, -H * 0.08);
-    spotBlurCtx.lineTo(beamTopX + spreadHalfW * 0.08, -H * 0.08);
-    spotBlurCtx.lineTo(fxPx + spreadHalfW * 0.72, fyPx);
-    spotBlurCtx.lineTo(fxPx - spreadHalfW * 0.72, fyPx);
+    spotBlurCtx.moveTo(beamTopX - spreadHalfW * 0.14, -H * 0.08);
+    spotBlurCtx.lineTo(beamTopX + spreadHalfW * 0.14, -H * 0.08);
+    spotBlurCtx.lineTo(fxPx + spreadHalfW * 0.88, fyPx);
+    spotBlurCtx.lineTo(fxPx - spreadHalfW * 0.88, fyPx);
     spotBlurCtx.closePath();
     spotBlurCtx.fill();
 
-    // 落地透視橢圓挖空
+    // 落地透視橢圓挖空（0.45 內保持 1.0 完全穿透，確保主角 100% 清晰）
     spotBlurCtx.save();
     spotBlurCtx.translate(fxPx, fyPx);
     spotBlurCtx.scale(1, 0.78);
-    const revealGrad = spotBlurCtx.createRadialGradient(0, 0, spreadHalfW * 0.08, 0, 0, spreadHalfW * 1.32);
+    const revealGrad = spotBlurCtx.createRadialGradient(0, 0, spreadHalfW * 0.45, 0, 0, spreadHalfW * 1.45);
     revealGrad.addColorStop(0, 'rgba(0,0,0,1)');
-    revealGrad.addColorStop(0.45, 'rgba(0,0,0,0.88)');
-    revealGrad.addColorStop(0.78, 'rgba(0,0,0,0.35)');
+    revealGrad.addColorStop(0.45, 'rgba(0,0,0,0.85)');
+    revealGrad.addColorStop(0.78, 'rgba(0,0,0,0.32)');
     revealGrad.addColorStop(1, 'rgba(0,0,0,0)');
     spotBlurCtx.fillStyle = revealGrad;
     spotBlurCtx.beginPath();
-    spotBlurCtx.arc(0, 0, spreadHalfW * 1.32, 0, Math.PI * 2);
+    spotBlurCtx.arc(0, 0, spreadHalfW * 1.45, 0, Math.PI * 2);
     spotBlurCtx.fill();
     spotBlurCtx.restore();
     spotBlurCtx.restore();
