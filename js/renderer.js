@@ -401,7 +401,7 @@ export function renderAtmosphereEffects(targetCtx, W, H, t) {
     const botHalfW = spreadHalfW * 1.02;
     const featherPx = Math.max(20 * sf, spreadHalfW * 0.36);
 
-    // [Pass 1] 建立統一高斯羽化光罩（中心 100% 實心、邊緣大範圍柔化，消除硬邊）
+    // [Pass 1] 建立統一高斯羽化光罩（保留自然柔和的光型與羽化邊緣）
     spotMaskCanvas.width = W;
     spotMaskCanvas.height = H;
     spotMaskCtx.clearRect(0, 0, W, H);
@@ -432,22 +432,16 @@ export function renderAtmosphereEffects(targetCtx, W, H, t) {
     spotMaskCtx.restore();
     spotMaskCtx.restore();
 
-    // [Pass 2] 建立環境暗角與背景景深層（播放中自動關閉 blur 確保手機流暢）
+    // [Pass 2] 建立純淨環境暗角遮罩（不模糊原圖，確保暗區與交界處保持銳利無疊影）
     spotBlurCanvas.width = W;
     spotBlurCanvas.height = H;
     spotBlurCtx.clearRect(0, 0, W, H);
     spotBlurCtx.save();
-    if (!isFastPlay) {
-      const bgBlur = Math.max(8, sp.blurRadius ?? 10) * sf;
-      spotBlurCtx.filter = `blur(${bgBlur.toFixed(1)}px)`;
-      spotBlurCtx.drawImage(targetCtx.canvas, 0, 0, W, H);
-      spotBlurCtx.filter = 'none';
-    }
     spotBlurCtx.globalCompositeOperation = 'source-over';
     spotBlurCtx.fillStyle = `rgba(2, 6, 22, ${darkness})`;
     spotBlurCtx.fillRect(0, 0, W, H);
 
-    // 用羽化光罩將暗角與模糊層挖空，中心區 100% 穿透保持原始畫面銳利
+    // 用羽化光罩將暗角挖空，透出 100% 清晰的原始影片畫面
     spotBlurCtx.globalCompositeOperation = 'destination-out';
     spotBlurCtx.drawImage(spotMaskCanvas, 0, 0);
     spotBlurCtx.restore();
@@ -456,7 +450,7 @@ export function renderAtmosphereEffects(targetCtx, W, H, t) {
     targetCtx.save();
     targetCtx.drawImage(spotBlurCanvas, 0, 0);
 
-    // [Pass 3] 將同一張羽化光罩著色，疊加暖色對比與微弱空氣光柱（邊緣與暗角 1:1 完美貼合）
+    // [Pass 3] 將同一張羽化光罩著色，疊加暖色對比與微弱空氣光柱
     const spotColorHex = sp.color || '#ffebd6';
     spotMaskCtx.save();
     spotMaskCtx.filter = 'none';
