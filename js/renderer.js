@@ -387,74 +387,100 @@ export function renderAtmosphereEffects(targetCtx, W, H, t) {
     const darkness = sp.darkness ?? 0.72;
     const intensity = sp.intensity ?? 1.25;
     const beamTopX = fxPx - Math.tan((sp.angle * Math.PI) / 180) * (fyPx + H * 0.12);
+    const featherPx = Math.max(16 * sf, spreadHalfW * 0.38);
 
     spotBlurCanvas.width = W;
     spotBlurCanvas.height = H;
     spotBlurCtx.clearRect(0, 0, W, H);
 
+    // [Pass 1] 環境暗角與景深模糊（播放時自動關閉 blur 確保手機順暢）
     spotBlurCtx.save();
     if (!isFastPlay) {
-      spotBlurCtx.filter = `blur(${10 * sf}px)`;
+      const bgBlur = Math.max(8, sp.blurRadius ?? 12) * sf;
+      spotBlurCtx.filter = `blur(${bgBlur.toFixed(1)}px)`;
+      spotBlurCtx.drawImage(targetCtx.canvas, 0, 0, W, H);
+      spotBlurCtx.filter = 'none';
     }
-    spotBlurCtx.drawImage(targetCtx.canvas, 0, 0, W, H);
+    spotBlurCtx.globalCompositeOperation = 'source-over';
+    spotBlurCtx.fillStyle = `rgba(2, 6, 22, ${darkness})`;
+    spotBlurCtx.fillRect(0, 0, W, H);
     spotBlurCtx.restore();
 
+    // [Pass 2] 柔邊挖空（加入高斯羽化消除光束幾何硬邊，透出真實高清主體）
     spotBlurCtx.save();
-    spotBlurCtx.globalCompositeOperation = 'source-over';
-    spotBlurCtx.fillStyle = `rgba(0, 5, 20, ${darkness})`;
-    spotBlurCtx.fillRect(0, 0, W, H);
-
     spotBlurCtx.globalCompositeOperation = 'destination-out';
-    
-    const beamGrad = spotBlurCtx.createLinearGradient(beamTopX, -H * 0.08, fxPx, fyPx + spreadHalfW * 0.45);
-    beamGrad.addColorStop(0, `rgba(0,0,0,${0.6 * intensity})`);
+    spotBlurCtx.filter = `blur(${(isFastPlay ? featherPx * 0.7 : featherPx).toFixed(1)}px)`;
+
+    // 光束通道挖空（內縮輪廓配合 blur 產生自然半影區）
+    const beamGrad = spotBlurCtx.createLinearGradient(beamTopX, -H * 0.08, fxPx, fyPx + spreadHalfW * 0.4);
+    beamGrad.addColorStop(0, 'rgba(0,0,0,0.92)');
+    beamGrad.addColorStop(0.65, 'rgba(0,0,0,0.78)');
     beamGrad.addColorStop(1, 'rgba(0,0,0,0)');
     spotBlurCtx.fillStyle = beamGrad;
     spotBlurCtx.beginPath();
-    spotBlurCtx.moveTo(beamTopX - spreadHalfW * 0.14, -H * 0.08);
-    spotBlurCtx.lineTo(beamTopX + spreadHalfW * 0.14, -H * 0.08);
-    spotBlurCtx.quadraticCurveTo((beamTopX + fxPx) * 0.5 + spreadHalfW * 0.75, fyPx * 0.55, fxPx + spreadHalfW * 0.92, fyPx);
-    spotBlurCtx.arc(fxPx, fyPx, spreadHalfW * 0.92, 0, Math.PI, false);
-    spotBlurCtx.quadraticCurveTo((beamTopX + fxPx) * 0.5 - spreadHalfW * 0.75, fyPx * 0.55, beamTopX - spreadHalfW * 0.14, -H * 0.08);
+    spotBlurCtx.moveTo(beamTopX - spreadHalfW * 0.08, -H * 0.08);
+    spotBlurCtx.lineTo(beamTopX + spreadHalfW * 0.08, -H * 0.08);
+    spotBlurCtx.lineTo(fxPx + spreadHalfW * 0.72, fyPx);
+    spotBlurCtx.lineTo(fxPx - spreadHalfW * 0.72, fyPx);
+    spotBlurCtx.closePath();
     spotBlurCtx.fill();
 
-    const revealGrad = spotBlurCtx.createRadialGradient(fxPx, fyPx, spreadHalfW * 0.1, fxPx, fyPx, spreadHalfW * 1.4);
+    // 落地透視橢圓挖空
+    spotBlurCtx.save();
+    spotBlurCtx.translate(fxPx, fyPx);
+    spotBlurCtx.scale(1, 0.78);
+    const revealGrad = spotBlurCtx.createRadialGradient(0, 0, spreadHalfW * 0.08, 0, 0, spreadHalfW * 1.32);
     revealGrad.addColorStop(0, 'rgba(0,0,0,1)');
-    revealGrad.addColorStop(0.5, 'rgba(0,0,0,0.85)');
+    revealGrad.addColorStop(0.45, 'rgba(0,0,0,0.88)');
+    revealGrad.addColorStop(0.78, 'rgba(0,0,0,0.35)');
     revealGrad.addColorStop(1, 'rgba(0,0,0,0)');
     spotBlurCtx.fillStyle = revealGrad;
     spotBlurCtx.beginPath();
-    spotBlurCtx.arc(fxPx, fyPx, spreadHalfW * 1.4, 0, Math.PI * 2);
+    spotBlurCtx.arc(0, 0, spreadHalfW * 1.32, 0, Math.PI * 2);
     spotBlurCtx.fill();
     spotBlurCtx.restore();
+    spotBlurCtx.restore();
 
+    // 將暗角遮罩合成回主畫布
     targetCtx.save();
     targetCtx.drawImage(spotBlurCanvas, 0, 0);
 
-    const spotColorHex = sp.color || '#ffeedd';
-    const sc = hexToRgb(spotColorHex) || {r: 255, g: 238, b: 221};
-    
-    targetCtx.globalCompositeOperation = 'soft-light';
-    
-    const warmBeam = targetCtx.createLinearGradient(beamTopX, -H * 0.08, fxPx, fyPx + spreadHalfW * 0.5);
-    warmBeam.addColorStop(0, `rgba(${sc.r}, ${sc.g}, ${sc.b}, ${0.7 * intensity})`);
-    warmBeam.addColorStop(1, 'rgba(0,0,0,0)');
-    targetCtx.fillStyle = warmBeam;
-    targetCtx.beginPath();
-    targetCtx.moveTo(beamTopX - spreadHalfW * 0.12, -H * 0.05);
-    targetCtx.lineTo(beamTopX + spreadHalfW * 0.12, -H * 0.05);
-    targetCtx.lineTo(fxPx + spreadHalfW * 0.95, fyPx);
-    targetCtx.arc(fxPx, fyPx, spreadHalfW * 0.95, 0, Math.PI, false);
-    targetCtx.fill();
+    const spotColorHex = sp.color || '#ffebd6';
+    const sc = hexToRgb(spotColorHex) || { r: 255, g: 235, b: 214 };
 
-    const warmSpot = targetCtx.createRadialGradient(fxPx, fyPx, 0, fxPx, fyPx, spreadHalfW * 1.3);
-    warmSpot.addColorStop(0, `rgba(${sc.r}, ${sc.g}, ${sc.b}, ${0.9 * intensity})`);
-    warmSpot.addColorStop(0.6, `rgba(${sc.r}, ${sc.g}, ${sc.b}, ${0.4 * intensity})`);
+    // [Pass 3] 受光面色溫與對比度強化（Soft-light 讓膚色與細節飽滿而不發灰）
+    targetCtx.save();
+    targetCtx.globalCompositeOperation = 'soft-light';
+    targetCtx.translate(fxPx, fyPx);
+    targetCtx.scale(1, 0.78);
+    const warmSpot = targetCtx.createRadialGradient(0, 0, 0, 0, 0, spreadHalfW * 1.25);
+    warmSpot.addColorStop(0, `rgba(${sc.r}, ${sc.g}, ${sc.b}, ${Math.min(1, 0.85 * intensity).toFixed(2)})`);
+    warmSpot.addColorStop(0.55, `rgba(${sc.r}, ${sc.g}, ${sc.b}, ${Math.min(1, 0.38 * intensity).toFixed(2)})`);
     warmSpot.addColorStop(1, 'rgba(0,0,0,0)');
     targetCtx.fillStyle = warmSpot;
     targetCtx.beginPath();
-    targetCtx.arc(fxPx, fyPx, spreadHalfW * 1.3, 0, Math.PI * 2);
+    targetCtx.arc(0, 0, spreadHalfW * 1.25, 0, Math.PI * 2);
     targetCtx.fill();
+    targetCtx.restore();
+
+    // [Pass 4] 微弱空氣散射光柱（重度羽化 + 低濃度 Screen，還原舞台空氣感）
+    const hazeAlpha = Math.min(0.26, Math.max(0.04, (intensity - 0.5) * 0.16));
+    targetCtx.save();
+    targetCtx.globalCompositeOperation = 'screen';
+    targetCtx.filter = `blur(${(featherPx * 0.85).toFixed(1)}px)`;
+    const airBeam = targetCtx.createLinearGradient(beamTopX, -H * 0.06, fxPx, fyPx + spreadHalfW * 0.35);
+    airBeam.addColorStop(0, `rgba(${sc.r}, ${sc.g}, ${sc.b}, ${(hazeAlpha * 1.35).toFixed(3)})`);
+    airBeam.addColorStop(0.55, `rgba(${sc.r}, ${sc.g}, ${sc.b}, ${(hazeAlpha * 0.65).toFixed(3)})`);
+    airBeam.addColorStop(1, 'rgba(0,0,0,0)');
+    targetCtx.fillStyle = airBeam;
+    targetCtx.beginPath();
+    targetCtx.moveTo(beamTopX - spreadHalfW * 0.08, -H * 0.06);
+    targetCtx.lineTo(beamTopX + spreadHalfW * 0.08, -H * 0.06);
+    targetCtx.lineTo(fxPx + spreadHalfW * 0.78, fyPx);
+    targetCtx.lineTo(fxPx - spreadHalfW * 0.78, fyPx);
+    targetCtx.closePath();
+    targetCtx.fill();
+    targetCtx.restore();
 
     targetCtx.restore();
   }
