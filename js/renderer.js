@@ -33,6 +33,8 @@ const maskCanvas = document.createElement('canvas');
 const maskCtx = maskCanvas.getContext('2d');
 const spotBlurCanvas = document.createElement('canvas');
 const spotBlurCtx = spotBlurCanvas.getContext('2d');
+const spotMaskCanvas = document.createElement('canvas');
+const spotMaskCtx = spotMaskCanvas.getContext('2d');
 
 let rendererHooks = {
   getActiveTrim: () => null,
@@ -387,42 +389,53 @@ export function renderAtmosphereEffects(targetCtx, W, H, t) {
     const darkness = sp.darkness ?? 0.72;
     const intensity = sp.intensity ?? 1.25;
 
-    // 計算筆直的光束中心軸向量（確保任何角度都絕對筆直不折角）
-    const srcY = -H * 0.15;
+    // 燈源起點拉至畫布上方外部，避免頂端出現水平截斷線
+    const srcY = -H * 0.25;
     const srcX = fxPx - Math.tan((sp.angle * Math.PI) / 180) * (fyPx - srcY);
     const dx = fxPx - srcX;
     const dy = fyPx - srcY;
     const beamLen = Math.max(1, Math.hypot(dx, dy));
     const beamAngleRad = Math.atan2(dy, dx);
-    const topHalfW = spreadHalfW * 0.14;
-    const botHalfW = spreadHalfW * 0.95;
 
-    const drawStraightBeam = (c, widthScale, stopPairs) => {
-      const tW = topHalfW * widthScale;
-      const bW = botHalfW * widthScale;
-      c.save();
-      c.translate(srcX, srcY);
-      c.rotate(beamAngleRad);
-      const grad = c.createLinearGradient(0, -bW, 0, bW);
-      for (const [offset, color] of stopPairs) {
-        grad.addColorStop(offset, color);
-      }
-      c.fillStyle = grad;
-      c.beginPath();
-      c.moveTo(0, -tW);
-      c.lineTo(beamLen, -bW);
-      c.lineTo(beamLen, bW);
-      c.lineTo(0, tW);
-      c.closePath();
-      c.fill();
-      c.restore();
-    };
+    const topHalfW = spreadHalfW * 0.26;
+    const botHalfW = spreadHalfW * 1.02;
+    const featherPx = Math.max(20 * sf, spreadHalfW * 0.36);
 
+    // [Pass 1] 建立統一高斯羽化光罩（中心 100% 實心、邊緣大範圍柔化，消除硬邊）
+    spotMaskCanvas.width = W;
+    spotMaskCanvas.height = H;
+    spotMaskCtx.clearRect(0, 0, W, H);
+    spotMaskCtx.save();
+    spotMaskCtx.filter = `blur(${(isFastPlay ? featherPx * 0.75 : featherPx).toFixed(1)}px)`;
+    spotMaskCtx.fillStyle = '#ffffff';
+
+    // 筆直光束椎體
+    spotMaskCtx.save();
+    spotMaskCtx.translate(srcX, srcY);
+    spotMaskCtx.rotate(beamAngleRad);
+    spotMaskCtx.beginPath();
+    spotMaskCtx.moveTo(0, -topHalfW);
+    spotMaskCtx.lineTo(beamLen, -botHalfW);
+    spotMaskCtx.lineTo(beamLen, botHalfW);
+    spotMaskCtx.lineTo(0, topHalfW);
+    spotMaskCtx.closePath();
+    spotMaskCtx.fill();
+    spotMaskCtx.restore();
+
+    // 落地透視橢圓光斑
+    spotMaskCtx.save();
+    spotMaskCtx.translate(fxPx, fyPx);
+    spotMaskCtx.scale(1, 0.76);
+    spotMaskCtx.beginPath();
+    spotMaskCtx.arc(0, 0, spreadHalfW * 1.08, 0, Math.PI * 2);
+    spotMaskCtx.fill();
+    spotMaskCtx.restore();
+    spotMaskCtx.restore();
+
+    // [Pass 2] 建立環境暗角與背景景深層（播放中自動關閉 blur 確保手機流暢）
     spotBlurCanvas.width = W;
     spotBlurCanvas.height = H;
     spotBlurCtx.clearRect(0, 0, W, H);
-
-    // [Pass 1] 環境暗角與景深模糊（僅在暫停/匯出時啟用模糊，播放時自動關閉以保流暢）
     spotBlurCtx.save();
     if (!isFastPlay) {
       const bgBlur = Math.max(8, sp.blurRadius ?? 10) * sf;
@@ -433,79 +446,33 @@ export function renderAtmosphereEffects(targetCtx, W, H, t) {
     spotBlurCtx.globalCompositeOperation = 'source-over';
     spotBlurCtx.fillStyle = `rgba(2, 6, 22, ${darkness})`;
     spotBlurCtx.fillRect(0, 0, W, H);
-    spotBlurCtx.restore();
 
-    // [Pass 2] 中心 100% 穿透挖空（核心區 alpha = 1 徹底清除模糊層，確保打光主體完全銳利）
-    spotBlurCtx.save();
+    // 用羽化光罩將暗角與模糊層挖空，中心區 100% 穿透保持原始畫面銳利
     spotBlurCtx.globalCompositeOperation = 'destination-out';
-
-    drawStraightBeam(spotBlurCtx, 1.0, [
-      [0, 'rgba(0,0,0,0)'],
-      [0.22, 'rgba(0,0,0,1)'],
-      [0.5, 'rgba(0,0,0,1)'],
-      [0.78, 'rgba(0,0,0,1)'],
-      [1, 'rgba(0,0,0,0)']
-    ]);
-
-    spotBlurCtx.save();
-    spotBlurCtx.translate(fxPx, fyPx);
-    spotBlurCtx.scale(1, 0.78);
-    const revealGrad = spotBlurCtx.createRadialGradient(0, 0, spreadHalfW * 0.55, 0, 0, spreadHalfW * 1.38);
-    revealGrad.addColorStop(0, 'rgba(0,0,0,1)');
-    revealGrad.addColorStop(0.45, 'rgba(0,0,0,0.88)');
-    revealGrad.addColorStop(0.78, 'rgba(0,0,0,0.32)');
-    revealGrad.addColorStop(1, 'rgba(0,0,0,0)');
-    spotBlurCtx.fillStyle = revealGrad;
-    spotBlurCtx.beginPath();
-    spotBlurCtx.arc(0, 0, spreadHalfW * 1.38, 0, Math.PI * 2);
-    spotBlurCtx.fill();
-    spotBlurCtx.restore();
+    spotBlurCtx.drawImage(spotMaskCanvas, 0, 0);
     spotBlurCtx.restore();
 
-    // 將暗角遮罩合成回主畫布
+    // 將暗角層合成回主畫布
     targetCtx.save();
     targetCtx.drawImage(spotBlurCanvas, 0, 0);
 
+    // [Pass 3] 將同一張羽化光罩著色，疊加暖色對比與微弱空氣光柱（邊緣與暗角 1:1 完美貼合）
     const spotColorHex = sp.color || '#ffebd6';
-    const sc = hexToRgb(spotColorHex) || { r: 255, g: 235, b: 214 };
+    spotMaskCtx.save();
+    spotMaskCtx.filter = 'none';
+    spotMaskCtx.globalCompositeOperation = 'source-in';
+    spotMaskCtx.fillStyle = spotColorHex;
+    spotMaskCtx.fillRect(0, 0, W, H);
+    spotMaskCtx.restore();
 
-    // [Pass 3] 受光面色溫與對比度強化（Soft-light 讓色彩鮮豔立體且不發灰）
-    targetCtx.save();
     targetCtx.globalCompositeOperation = 'soft-light';
+    targetCtx.globalAlpha = Math.min(0.95, 0.58 * intensity);
+    targetCtx.drawImage(spotMaskCanvas, 0, 0);
 
-    const beamSoftAlpha = Math.min(0.85, 0.45 * intensity).toFixed(2);
-    drawStraightBeam(targetCtx, 0.96, [
-      [0, 'rgba(0,0,0,0)'],
-      [0.25, `rgba(${sc.r}, ${sc.g}, ${sc.b}, ${beamSoftAlpha})`],
-      [0.5, `rgba(${sc.r}, ${sc.g}, ${sc.b}, ${beamSoftAlpha})`],
-      [0.75, `rgba(${sc.r}, ${sc.g}, ${sc.b}, ${beamSoftAlpha})`],
-      [1, 'rgba(0,0,0,0)']
-    ]);
-
-    targetCtx.translate(fxPx, fyPx);
-    targetCtx.scale(1, 0.78);
-    const warmSpot = targetCtx.createRadialGradient(0, 0, 0, 0, 0, spreadHalfW * 1.25);
-    warmSpot.addColorStop(0, `rgba(${sc.r}, ${sc.g}, ${sc.b}, ${Math.min(1, 0.82 * intensity).toFixed(2)})`);
-    warmSpot.addColorStop(0.55, `rgba(${sc.r}, ${sc.g}, ${sc.b}, ${Math.min(1, 0.36 * intensity).toFixed(2)})`);
-    warmSpot.addColorStop(1, 'rgba(0,0,0,0)');
-    targetCtx.fillStyle = warmSpot;
-    targetCtx.beginPath();
-    targetCtx.arc(0, 0, spreadHalfW * 1.25, 0, Math.PI * 2);
-    targetCtx.fill();
-    targetCtx.restore();
-
-    // [Pass 4] 筆直空氣散射光柱（低濃度 Screen 營造空氣塵埃光束感，不影響主體清晰度）
-    const hazeAlpha = Math.min(0.18, Math.max(0.03, (intensity - 0.5) * 0.12));
-    targetCtx.save();
+    const hazeAlpha = Math.min(0.20, Math.max(0.03, (intensity - 0.4) * 0.13));
     targetCtx.globalCompositeOperation = 'screen';
-    drawStraightBeam(targetCtx, 0.92, [
-      [0, 'rgba(0,0,0,0)'],
-      [0.32, `rgba(${sc.r}, ${sc.g}, ${sc.b}, ${(hazeAlpha * 0.65).toFixed(3)})`],
-      [0.5, `rgba(${sc.r}, ${sc.g}, ${sc.b}, ${hazeAlpha.toFixed(3)})`],
-      [0.68, `rgba(${sc.r}, ${sc.g}, ${sc.b}, ${(hazeAlpha * 0.65).toFixed(3)})`],
-      [1, 'rgba(0,0,0,0)']
-    ]);
-    targetCtx.restore();
+    targetCtx.globalAlpha = hazeAlpha;
+    targetCtx.drawImage(spotMaskCanvas, 0, 0);
 
     targetCtx.restore();
   }
