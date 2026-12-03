@@ -392,24 +392,20 @@ export function renderAtmosphereEffects(targetCtx, W, H, t) {
     spotBlurCanvas.height = H;
     spotBlurCtx.clearRect(0, 0, W, H);
 
-    // [Pass 1] - 畫布快取與靜態景深霧化 (動態降級機制)
     spotBlurCtx.save();
     if (!isFastPlay) {
-      spotBlurCtx.filter = `blur(${10 * sf}px)`; // 暫停時針對暗角進行模糊處理，營造景深
+      spotBlurCtx.filter = `blur(${10 * sf}px)`;
     }
     spotBlurCtx.drawImage(targetCtx.canvas, 0, 0, W, H);
     spotBlurCtx.restore();
 
-    // [Pass 2] - Darken：鋪上環境色溫的暗色
     spotBlurCtx.save();
     spotBlurCtx.globalCompositeOperation = 'source-over';
     spotBlurCtx.fillStyle = `rgba(0, 5, 20, ${darkness})`;
     spotBlurCtx.fillRect(0, 0, W, H);
 
-    // [Pass 3] - Reveal (挖空)：用 destination-out 移除暗色與模糊，透出高畫質原本影片細節
     spotBlurCtx.globalCompositeOperation = 'destination-out';
     
-    // 挖空光束區塊
     const beamGrad = spotBlurCtx.createLinearGradient(beamTopX, -H * 0.08, fxPx, fyPx + spreadHalfW * 0.45);
     beamGrad.addColorStop(0, `rgba(0,0,0,${0.6 * intensity})`);
     beamGrad.addColorStop(1, 'rgba(0,0,0,0)');
@@ -422,7 +418,6 @@ export function renderAtmosphereEffects(targetCtx, W, H, t) {
     spotBlurCtx.quadraticCurveTo((beamTopX + fxPx) * 0.5 - spreadHalfW * 0.75, fyPx * 0.55, beamTopX - spreadHalfW * 0.14, -H * 0.08);
     spotBlurCtx.fill();
 
-    // 挖空落地聚光區塊
     const revealGrad = spotBlurCtx.createRadialGradient(fxPx, fyPx, spreadHalfW * 0.1, fxPx, fyPx, spreadHalfW * 1.4);
     revealGrad.addColorStop(0, 'rgba(0,0,0,1)');
     revealGrad.addColorStop(0.5, 'rgba(0,0,0,0.85)');
@@ -433,15 +428,13 @@ export function renderAtmosphereEffects(targetCtx, W, H, t) {
     spotBlurCtx.fill();
     spotBlurCtx.restore();
 
-    // 將處理好的 Multi-pass 底層畫回主畫布
     targetCtx.save();
     targetCtx.drawImage(spotBlurCanvas, 0, 0);
 
-    // [Pass 4] - Warm Overlay：真實暖色疊加打光
     const spotColorHex = sp.color || '#ffeedd';
     const sc = hexToRgb(spotColorHex) || {r: 255, g: 238, b: 221};
     
-    targetCtx.globalCompositeOperation = 'soft-light'; // 關鍵：使用 soft-light 讓色彩完美融進背景細節
+    targetCtx.globalCompositeOperation = 'soft-light';
     
     const warmBeam = targetCtx.createLinearGradient(beamTopX, -H * 0.08, fxPx, fyPx + spreadHalfW * 0.5);
     warmBeam.addColorStop(0, `rgba(${sc.r}, ${sc.g}, ${sc.b}, ${0.7 * intensity})`);
@@ -466,7 +459,6 @@ export function renderAtmosphereEffects(targetCtx, W, H, t) {
     targetCtx.restore();
   }
 
-  // --- 原本的 Particle 雪花/花瓣渲染邏輯保留不變 ---
   if (fx.particleType !== 'none') {
     const count = Math.min(150, fx.particleDensity || 45);
     const baseSize = (fx.particleSize || 6) * sf;
@@ -563,103 +555,6 @@ export function renderAtmosphereEffects(targetCtx, W, H, t) {
     targetCtx.restore();
   }
 }
-
-  if (fx.particleType !== 'none') {
-    const count = Math.min(150, fx.particleDensity || 45);
-    const baseSize = (fx.particleSize || 6) * sf;
-    const spd = fx.particleSpeed || 1.0;
-    const baseHex = fx.petalColor || '#ffb7c5';
-    const darkTone = adjustColorBrightness(baseHex, 0.72);
-    const lightTone = adjustColorBrightness(baseHex, 1.18);
-
-    targetCtx.save();
-    for (let i = 0; i < count; i++) {
-      const p = PARTICLE_SEEDS[i];
-      const grav = p.gravityMul || 1.0;
-      const depth = p.depthLayer || 1.0;
-      const cycleProgress = ((p.y0 + t * 0.14 * spd * p.speedMul * (0.85 + depth * 0.15)) % 1.15 + 1.15) % 1.15;
-      const accelCurve = cycleProgress * (0.68 + 0.42 * grav * cycleProgress);
-      const py = (accelCurve - 0.08) * H;
-
-      const primaryGust = Math.sin(t * 1.85 * spd * p.speedMul + p.phase) * p.swayAmp * W;
-      const microTurbulence = Math.cos(t * 3.7 * p.speedMul + p.phase * 1.9) * (p.swayAmp * 0.48) * W;
-      const windDrift = t * 0.032 * spd * (p.windDir || 0.5) * W;
-      const px = (((p.x0 * W + primaryGust + microTurbulence + windDrift) % W) + W) % W;
-      const r = baseSize * p.sizeMul * depth;
-
-      if (fx.particleType === 'snow') {
-        const snowGrad = targetCtx.createRadialGradient(px, py, 0, px, py, r);
-        snowGrad.addColorStop(0, 'rgba(255,255,255,0.95)');
-        snowGrad.addColorStop(0.6, 'rgba(255,255,255,0.55)');
-        snowGrad.addColorStop(1, 'rgba(255,255,255,0)');
-        targetCtx.fillStyle = snowGrad;
-        targetCtx.beginPath();
-        targetCtx.arc(px, py, r, 0, Math.PI * 2);
-        targetCtx.fill();
-      } else if (fx.particleType === 'petal') {
-        targetCtx.save();
-        targetCtx.translate(px, py);
-        const rotAngle = t * p.rotSpeed * Math.max(0.5, spd * 0.85) + p.phase;
-        targetCtx.rotate(rotAngle);
-
-        const flipCos = Math.cos(t * 2.6 + p.phase);
-        const scaleY = 0.42 + 0.58 * Math.abs(flipCos);
-        targetCtx.scale(1, scaleY);
-
-        if (!isFastPlay && depth > 1.2) {
-          targetCtx.filter = `blur(${(1.6 * sf).toFixed(1)}px)`;
-        }
-        if (!isFastPlay) {
-          targetCtx.shadowColor = 'rgba(35, 10, 20, 0.36)';
-          targetCtx.shadowBlur = 4.5 * sf * depth;
-          targetCtx.shadowOffsetX = 1.5 * sf;
-          targetCtx.shadowOffsetY = 2.8 * sf;
-        }
-
-        const petalGrad = targetCtx.createLinearGradient(0, r, 0, -r);
-        if (flipCos >= 0) {
-          petalGrad.addColorStop(0, darkTone);
-          petalGrad.addColorStop(0.45, baseHex);
-          petalGrad.addColorStop(1, lightTone);
-        } else {
-          petalGrad.addColorStop(0, darkTone);
-          petalGrad.addColorStop(0.75, baseHex);
-          petalGrad.addColorStop(1, lightTone);
-        }
-
-        targetCtx.fillStyle = petalGrad;
-        targetCtx.globalAlpha = depth > 1.2 ? 0.82 : 0.92;
-
-        targetCtx.beginPath();
-        targetCtx.moveTo(0, r);
-        targetCtx.bezierCurveTo(r * 1.05, r * 0.55, r * 0.95, -r * 0.65, r * 0.22, -r * 0.98);
-        targetCtx.quadraticCurveTo(0, -r * 0.76, -r * 0.22, -r * 0.98);
-        targetCtx.bezierCurveTo(-r * 0.95, -r * 0.65, -r * 1.05, r * 0.55, 0, r);
-        targetCtx.closePath();
-        targetCtx.fill();
-
-        targetCtx.shadowColor = 'transparent';
-        targetCtx.shadowBlur = 0;
-        targetCtx.shadowOffsetX = 0;
-        targetCtx.shadowOffsetY = 0;
-
-        targetCtx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-        targetCtx.lineWidth = Math.max(0.6, 0.75 * sf);
-        targetCtx.stroke();
-
-        targetCtx.beginPath();
-        targetCtx.moveTo(0, r * 0.72);
-        targetCtx.quadraticCurveTo(r * 0.08, 0, 0, -r * 0.62);
-        targetCtx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
-        targetCtx.lineWidth = Math.max(0.5, 0.65 * sf);
-        targetCtx.stroke();
-
-        targetCtx.restore();
-      }
-    }
-    targetCtx.restore();
-  }
-
 
 export function computeSubtitleAnimState(sub, localT) {
   const anim = sub.anim || 'none';
